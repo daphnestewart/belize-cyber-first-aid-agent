@@ -1,126 +1,147 @@
+"""
+Dorothy AI
+The Belize Cyber First Aid Agent
+
+AI Chatbot Interface
+
+Author: Daphne Stewart
+Version: 1.0
+
+Powered by Grok through the xAI API.
+"""
+
 import streamlit as st
+from pathlib import Path
 
-from src.incident_assessor import create_assessment
+from src.grok_engine import chat_with_dorothy
 
-from src.conversation_engine import (
-    get_next_question,
-    get_progress,
-    analyse_answers,
-    adjust_severity,
-    generate_recommendations,
-    get_confidence_score,
-    get_missing_information
-)
 
 # =====================================================
-# PAGE CONFIG
+# PAGE CONFIGURATION
 # =====================================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+LOGO_PATH = BASE_DIR / "assets" / "LogoOnly.png"
 
 st.set_page_config(
-    page_title="Dorothy",
-    page_icon="assets/LogoOnly.png",
-    layout="wide"
+    page_title="Dorothy AI | Cyber First Aid",
+    page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else "🛡️",
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
-# =====================================================
-# INCIDENT PICKER
-# =====================================================
-
-INCIDENT_OPTIONS = {
-    "✉️ Suspicious Email or Message":
-        "Phishing",
-
-    "🔐 Account May Be Compromised":
-        "Unauthorized Access",
-
-    "📂 Information May Be Exposed":
-        "Data Breach",
-
-    "🔒 Computers Locked or Asking For Money":
-        "Ransomware",
-
-    "💻 Lost or Stolen Device":
-        "Lost or Stolen Device",
-
-    "🌐 Website or Service Problem":
-        "Unknown",
-
-    "🦠 Malware or Suspicious Software":
-        "Unknown",
-
-    "❓ I'm Not Sure":
-        "Unknown"
-}
 
 # =====================================================
 # SESSION STATE
 # =====================================================
 
-DEFAULT_STATE = {
+WELCOME_MESSAGE = """
+Hello! 👋 I'm **Dorothy**, your Belize Cyber First Aid Assistant.
 
-    "assessment_started": False,
+I'm here to help you understand and respond to cybersecurity
+problems affecting your business.
 
-    "assessment": None,
+You don't need to know technical terms.
 
-    "messages": [],
+Just tell me what's happening in your own words.
 
-    "answers": {},
+I'll ask questions, help you understand the situation,
+and guide you through possible next steps.
 
-    "current_question": None,
+**What seems to be the problem today?**
+"""
 
-    "timeline": [],
 
-    "investigation_complete": False
-}
+def initialize_session():
 
-for key, value in DEFAULT_STATE.items():
+    if "dorothy_ai_messages" not in st.session_state:
 
-    if key not in st.session_state:
+        st.session_state.dorothy_ai_messages = [
+            {
+                "role": "assistant",
+                "content": WELCOME_MESSAGE
+            }
+        ]
 
-        if isinstance(value, list):
-            st.session_state[key] = []
+    if "dorothy_ai_incident_started" not in st.session_state:
 
-        elif isinstance(value, dict):
-            st.session_state[key] = {}
+        st.session_state.dorothy_ai_incident_started = False
 
-        else:
-            st.session_state[key] = value
+    if "dorothy_ai_message_count" not in st.session_state:
+
+        st.session_state.dorothy_ai_message_count = 0
+
+    if "dorothy_ai_pending_prompt" not in st.session_state:
+
+        st.session_state.dorothy_ai_pending_prompt = None
+
+
+initialize_session()
+
+
+# =====================================================
+# RESET CONVERSATION
+# =====================================================
+
+def reset_conversation():
+
+    st.session_state.dorothy_ai_messages = [
+        {
+            "role": "assistant",
+            "content": WELCOME_MESSAGE
+        }
+    ]
+
+    st.session_state.dorothy_ai_incident_started = False
+
+    st.session_state.dorothy_ai_message_count = 0
+
+    st.session_state.dorothy_ai_pending_prompt = None
+
 
 # =====================================================
 # HEADER
 # =====================================================
 
-logo_col, title_col = st.columns(
-    [1, 4]
+header_logo, header_text = st.columns(
+    [1, 4],
+    vertical_alignment="center"
 )
 
-with logo_col:
+with header_logo:
 
-    st.image(
-        "assets/LogoOnly.png",
-        width=180
-    )
+    if LOGO_PATH.exists():
 
-with title_col:
+        st.image(
+            str(LOGO_PATH),
+            width=170
+        )
 
-    st.title(
-        "Dorothy"
-    )
+    else:
+
+        st.markdown("## 🛡️")
+
+
+with header_text:
+
+    st.title("Dorothy AI")
 
     st.subheader(
         "The Belize Cyber First Aid Agent"
     )
 
-    st.write(
-        """
-Dorothy helps Belizean organizations investigate
-cybersecurity incidents, assess business impact,
-evaluate privacy concerns, and recommend immediate
-response actions.
-"""
+    st.caption(
+        "Cybersecurity guidance when Belizean businesses need it most."
     )
 
+    st.write(
+        "Inspired by Nurse Dorothy Mae Bradley."
+    )
+
+
 st.divider()
+
 
 # =====================================================
 # SIDEBAR
@@ -128,564 +149,354 @@ st.divider()
 
 with st.sidebar:
 
-    st.image(
-        "assets/LogoOnly.png",
-        use_container_width=True
+    if LOGO_PATH.exists():
+
+        st.image(
+            str(LOGO_PATH),
+            use_container_width=True
+        )
+
+    st.title("Dorothy AI")
+
+    st.caption(
+        "Your AI-powered cybersecurity first aid assistant."
     )
 
-    st.subheader(
-        "Investigation Status"
-    )
+    st.divider()
 
-    if st.session_state.assessment_started:
+    st.subheader("Investigation")
 
-        assessment = (
-            st.session_state.assessment
+    if st.session_state.dorothy_ai_incident_started:
+
+        st.success(
+            "Investigation in progress"
         )
-
-        progress = get_progress(
-            assessment["incident_type"],
-            st.session_state.answers
-        )
-
-        st.progress(progress)
-
-        st.write(
-            f"Progress: {progress}%"
-        )
-
-        missing = (
-            get_missing_information(
-                assessment["incident_type"],
-                st.session_state.answers
-            )
-        )
-
-        st.markdown(
-            "### Still Needed"
-        )
-
-        if missing:
-
-            for item in missing[:5]:
-
-                st.write(
-                    f"⬜ {item}"
-                )
-
-        else:
-
-            st.success(
-                "Investigation Complete"
-            )
 
     else:
 
         st.info(
-            "Investigation not started."
+            "Ready to begin an investigation"
         )
 
+    st.write(
+        "Messages sent:",
+        st.session_state.dorothy_ai_message_count
+    )
+
     st.divider()
+
+    if st.button(
+        "🔄 Start New Investigation",
+        use_container_width=True
+    ):
+
+        reset_conversation()
+
+        st.rerun()
+
+    st.divider()
+
+    st.subheader("What Dorothy Can Help With")
 
     st.markdown(
         """
-### Frameworks
-
-- NIST CSF 2.0
-- Belize Data Protection Act
-- Incident Response Best Practices
+- Suspicious emails
+- Compromised accounts
+- Ransomware
+- Data breaches
+- Lost or stolen devices
+- Malware
+- Website problems
+- Business email compromise
+- Cybersecurity incident response
 """
     )
 
-# =====================================================
-# START SCREEN
-# =====================================================
+    st.divider()
 
-if not st.session_state.assessment_started:
+    st.subheader("Frameworks")
 
-    st.header(
-        "Cyber First Aid"
+    st.markdown(
+        """
+- NIST Cybersecurity Framework 2.0
+- Belize Data Protection Act awareness
+- Cybersecurity incident response practices
+"""
     )
+
+    st.divider()
+
+    st.warning(
+        "Never share passwords, API keys, "
+        "banking credentials, or confidential "
+        "customer records in this chat."
+    )
+
+    st.caption(
+        "Dorothy AI provides preliminary guidance. "
+        "Serious incidents should be reviewed by "
+        "qualified cybersecurity professionals."
+    )
+
+
+# =====================================================
+# INFORMATION BANNER
+# =====================================================
+
+st.info(
+    """
+    **Welcome to Dorothy AI**
+
+    Describe your cybersecurity problem in everyday language.
+
+    Dorothy will ask follow-up questions and provide
+    practical guidance based on the information you share.
+    """
+)
+
+
+# =====================================================
+# EXAMPLE INCIDENT SCENARIOS
+# =====================================================
+
+if not st.session_state.dorothy_ai_incident_started:
+
+    st.subheader("Not sure where to start?")
 
     st.write(
-        """
-Select the option that best matches
-what you're experiencing.
-"""
+        "Choose an example below or describe your own problem."
     )
 
-    selected_option = st.radio(
-        "What best describes the situation?",
-        list(INCIDENT_OPTIONS.keys())
-    )
+    example_col1, example_col2 = st.columns(2)
 
-    additional_details = st.text_area(
-        "Additional details (optional)",
-        height=150,
-        placeholder="""
-Examples:
+    with example_col1:
 
-Several computers are locked.
-
-A suspicious Microsoft login page was opened.
-
-A laptop containing customer information was lost.
-"""
-    )
-
-    if st.button(
-        "Start Investigation",
-        type="primary"
-    ):
-
-        incident_type = (
-            INCIDENT_OPTIONS[
-                selected_option
-            ]
-        )
-
-        try:
-
-            assessment = create_assessment(
-                incident_type.lower()
-            )
-
-        except Exception:
-
-            assessment = {
-                "incident_type":
-                    incident_type,
-                "business_severity":
-                    "Medium",
-                "priority":
-                    "Normal",
-                "response_target":
-                    "Same Business Day",
-                "privacy_impact":
-                    "Unknown",
-                "escalation_required":
-                    False,
-                "data_protection_review":
-                    False,
-                "actions":
-                    [
-                        "Gather additional information."
-                    ]
-            }
-
-        if (
-            assessment["incident_type"]
-            == "Unknown"
+        if st.button(
+            "🔒 Our computers are locked",
+            use_container_width=True
         ):
 
-            assessment["incident_type"] = (
-                incident_type
+            st.session_state.dorothy_ai_pending_prompt = (
+                "Our computers are locked and "
+                "we cannot open our files. "
+                "There is a message asking us for money."
             )
 
-        st.session_state.assessment = (
-            assessment
-        )
+        if st.button(
+            "✉️ Suspicious email",
+            use_container_width=True
+        ):
 
-        st.session_state.assessment_started = True
-
-        first_question = (
-            get_next_question(
-                assessment["incident_type"],
-                0,
-                {}
+            st.session_state.dorothy_ai_pending_prompt = (
+                "An employee received a suspicious email "
+                "and clicked a link. "
+                "We are worried something may have happened."
             )
+
+        if st.button(
+            "💻 Missing business device",
+            use_container_width=True
+        ):
+
+            st.session_state.dorothy_ai_pending_prompt = (
+                "An employee has lost a company laptop. "
+                "We are not sure whether business "
+                "information is at risk."
+            )
+
+    with example_col2:
+
+        if st.button(
+            "🔐 Someone accessed our account",
+            use_container_width=True
+        ):
+
+            st.session_state.dorothy_ai_pending_prompt = (
+                "We think someone accessed one of "
+                "our business email accounts "
+                "without permission."
+            )
+
+        if st.button(
+            "📂 Customer information exposed",
+            use_container_width=True
+        ):
+
+            st.session_state.dorothy_ai_pending_prompt = (
+                "We discovered that customer "
+                "information may have been "
+                "seen by someone who should "
+                "not have access."
+            )
+
+        if st.button(
+            "🌐 Our website is not working",
+            use_container_width=True
+        ):
+
+            st.session_state.dorothy_ai_pending_prompt = (
+                "Our business website has stopped working "
+                "and customers cannot access it. "
+                "We do not know why."
+            )
+
+    st.divider()
+
+
+# =====================================================
+# CHAT HISTORY
+# =====================================================
+
+st.subheader("Chat with Dorothy")
+
+for message in st.session_state.dorothy_ai_messages:
+
+    role = message["role"]
+
+    content = message["content"]
+
+    if role == "assistant":
+
+        with st.chat_message(
+            "assistant",
+            avatar="🛡️"
+        ):
+
+            st.markdown(content)
+
+    else:
+
+        with st.chat_message("user"):
+
+            st.write(content)
+
+
+# =====================================================
+# CHAT INPUT
+# =====================================================
+
+user_prompt = st.chat_input(
+    "Tell Dorothy what happened or answer her question...",
+    max_chars=3000
+)
+
+
+# =====================================================
+# EXAMPLE PROMPT HANDLING
+# =====================================================
+
+if st.session_state.dorothy_ai_pending_prompt:
+
+    user_prompt = (
+        st.session_state.dorothy_ai_pending_prompt
+    )
+
+    st.session_state.dorothy_ai_pending_prompt = None
+
+
+# =====================================================
+# PROCESS USER MESSAGE
+# =====================================================
+
+if user_prompt:
+
+    user_prompt = user_prompt.strip()
+
+    if user_prompt:
+
+        # Mark investigation as started.
+
+        st.session_state.dorothy_ai_incident_started = True
+
+        # Save user message.
+
+        st.session_state.dorothy_ai_messages.append(
+            {
+                "role": "user",
+                "content": user_prompt
+            }
         )
 
-        st.session_state.current_question = (
-            first_question
-        )
+        st.session_state.dorothy_ai_message_count += 1
 
-        greeting = f"""
-### Investigation Started
+        # Show the message immediately.
 
-Selected Category:
+        with st.chat_message("user"):
 
-**{selected_option}**
+            st.write(user_prompt)
 
-Likely Incident Type:
+        # Generate Dorothy's response.
 
-**{assessment['incident_type']}**
+        with st.chat_message(
+            "assistant",
+            avatar="🛡️"
+        ):
 
-I'll guide you through a structured investigation.
+            with st.spinner(
+                "Dorothy is reviewing your response..."
+            ):
 
-If you do not know an answer,
-simply reply:
+                # Exclude the static welcome message
+                # from the API conversation history.
 
-**Unsure**
-"""
+                conversation_history = (
+                    st.session_state.dorothy_ai_messages[1:]
+                )
 
-        if first_question:
+                response = chat_with_dorothy(
+                    conversation_history
+                )
 
-            greeting += f"\n\n### Question 1\n\n{first_question}"
+            # Display response.
 
-        st.session_state.messages = [
+            st.markdown(response)
+
+        # Save response.
+
+        st.session_state.dorothy_ai_messages.append(
             {
                 "role": "assistant",
-                "content": greeting
+                "content": response
             }
-        ]
+        )
 
         st.rerun()
 
+
 # =====================================================
-# INVESTIGATION
+# ABOUT DOROTHY
 # =====================================================
 
-if st.session_state.assessment_started:
+with st.expander("💙 About Dorothy"):
 
-    assessment = (
-        st.session_state.assessment
-    )
+    st.markdown(
+        """
+### Dorothy: The Belize Cyber First Aid Agent
 
-    analysis = analyse_answers(
-        st.session_state.answers
-    )
+Dorothy is a cybersecurity assistance project designed
+to help small and medium-sized businesses in Belize
+respond more confidently to cybersecurity incidents.
 
-    confidence = (
-        get_confidence_score(
-            st.session_state.answers
-        )
-    )
+The project is named in honor of
+**Nurse Dorothy Mae Bradley**.
 
-    severity = adjust_severity(
-        assessment["business_severity"],
-        analysis["score"]
-    )
+Dorothy combines practical cybersecurity guidance
+with a friendly, accessible approach.
 
-    recommendations = (
-        generate_recommendations(
-            assessment["incident_type"],
-            st.session_state.answers
-        )
-    )
+### Dorothy Community
 
-    st.header(
-        "Dorothy's Current Assessment"
-    )
+A free, questionnaire-based incident assessment tool.
 
-    c1, c2, c3, c4, c5 = st.columns(5)
+### Dorothy AI
 
-    with c1:
+A conversational cybersecurity assistant powered
+by Grok.
 
-        st.metric(
-            "Incident",
-            assessment["incident_type"]
-        )
-
-    with c2:
-
-        st.metric(
-            "Severity",
-            severity
-        )
-
-    with c3:
-
-        st.metric(
-            "Privacy",
-            analysis["privacy_impact"]
-        )
-
-    with c4:
-
-        st.metric(
-            "Risk Score",
-            analysis["score"]
-        )
-
-    with c5:
-
-        st.metric(
-            "Confidence",
-            f"{confidence}%"
-        )
-
-    st.divider()
-
-    chat_col, info_col = st.columns(
-        [2, 1]
-    )
-
-    # =================================================
-    # CHAT
-    # =================================================
-
-    with chat_col:
-
-        st.subheader(
-            "Investigation Chat"
-        )
-
-        for message in (
-            st.session_state.messages
-        ):
-
-            with st.chat_message(
-                message["role"]
-            ):
-
-                st.markdown(
-                    message["content"]
-                )
-
-        if not st.session_state.investigation_complete:
-
-            user_response = st.chat_input(
-                "Type your response..."
-            )
-
-            if user_response:
-
-                current_question = (
-                    st.session_state.current_question
-                )
-
-                st.session_state.answers[
-                    current_question
-                ] = user_response
-
-                st.session_state.timeline.append(
-                    f"{current_question} → {user_response}"
-                )
-
-                st.session_state.messages.append(
-                    {
-                        "role": "user",
-                        "content": user_response
-                    }
-                )
-
-                next_question = (
-                    get_next_question(
-                        assessment["incident_type"],
-                        len(
-                            st.session_state.answers
-                        ),
-                        st.session_state.answers
-                    )
-                )
-
-                if next_question:
-
-                    current_analysis = (
-                        analyse_answers(
-                            st.session_state.answers
-                        )
-                    )
-
-                    current_confidence = (
-                        get_confidence_score(
-                            st.session_state.answers
-                        )
-                    )
-
-                    current_severity = (
-                        adjust_severity(
-                            assessment[
-                                "business_severity"
-                            ],
-                            current_analysis[
-                                "score"
-                            ]
-                        )
-                    )
-
-                    st.session_state.current_question = (
-                        next_question
-                    )
-
-                    st.session_state.messages.append(
-                        {
-                            "role": "assistant",
-                            "content":
-                            f"""
-### Current Assessment
-
-- Severity: **{current_severity}**
-- Privacy Impact: **{current_analysis['privacy_impact']}**
-- Confidence: **{current_confidence}%**
-- Findings Identified: **{len(current_analysis['findings'])}**
-
-### Next Question
-
-{next_question}
+Both versions aim to make cybersecurity support
+more accessible to Belizean businesses.
 """
-                        }
-                    )
-
-                else:
-
-                    st.session_state.investigation_complete = True
-
-                st.rerun()
-
-    # =================================================
-    # FINDINGS PANEL
-    # =================================================
-
-    with info_col:
-
-        st.subheader(
-            "Findings"
-        )
-
-        if analysis["findings"]:
-
-            for finding in analysis["findings"]:
-
-                st.warning(
-                    finding
-                )
-
-        else:
-
-            st.success(
-                "No major indicators identified yet."
-            )
-
-        st.divider()
-
-        st.subheader(
-            "Recommendations"
-        )
-
-        if recommendations:
-
-            for item in recommendations:
-
-                st.info(
-                    item
-                )
-
-        else:
-
-            st.write(
-                "Recommendations will appear as Dorothy gathers information."
-            )
-
-        st.divider()
-
-        st.subheader(
-            "Timeline"
-        )
-
-        if st.session_state.timeline:
-
-            for item in (
-                st.session_state.timeline
-            ):
-
-                st.write(
-                    f"• {item}"
-                )
-
-        else:
-
-            st.write(
-                "Timeline will appear during investigation."
-            )
-
-# =====================================================
-# FINAL RESULTS
-# =====================================================
-
-if st.session_state.investigation_complete:
-
-    assessment = (
-        st.session_state.assessment
     )
 
-    analysis = analyse_answers(
-        st.session_state.answers
-    )
-
-    severity = adjust_severity(
-        assessment["business_severity"],
-        analysis["score"]
-    )
-
-    recommendations = (
-        generate_recommendations(
-            assessment["incident_type"],
-            st.session_state.answers
-        )
-    )
-
-    st.divider()
-
-    st.header(
-        "Final Investigation Assessment"
-    )
-
-    st.success(
-        "Dorothy has completed the investigation."
-    )
-
-    st.write(
-        f"**Incident Type:** {assessment['incident_type']}"
-    )
-
-    st.write(
-        f"**Business Severity:** {severity}"
-    )
-
-    st.write(
-        f"**Privacy Impact:** {analysis['privacy_impact']}"
-    )
-
-    st.write(
-        f"**Risk Score:** {analysis['score']}"
-    )
-
-    st.write(
-        f"**Priority:** {assessment.get('priority', 'Normal')}"
-    )
-
-    st.write(
-        f"**Response Target:** {assessment.get('response_target', 'Same Business Day')}"
-    )
-
-    st.divider()
-
-    st.subheader(
-        "Immediate Actions"
-    )
-
-    for action in assessment.get(
-        "actions",
-        []
-    ):
-
-        st.success(
-            action
-        )
-
-    for recommendation in recommendations:
-
-        st.info(
-            recommendation
-        )
-
-    st.divider()
-
-    if st.button(
-        "Start New Investigation"
-    ):
-
-        for key in list(
-            DEFAULT_STATE.keys()
-        ):
-
-            if key in st.session_state:
-
-                del st.session_state[key]
-
-        st.rerun()
 
 # =====================================================
 # FOOTER
@@ -695,14 +506,19 @@ st.divider()
 
 st.caption(
     """
-Dorothy v3.0
+    Dorothy AI v1.0
+    | The Belize Cyber First Aid Agent
+    | Developed by Daphne Stewart 
+    """
+)
 
-Features:
-• Cyber First Aid Incident Picker
-• Guided Investigations
-• Confidence Scoring
-• Live Risk Assessment
-• Investigation Timeline
-• Incident-Specific Playbooks
-"""
+st.caption(
+    """
+    Dorothy provides educational incident response
+    guidance and preliminary assessments.
+
+    The chatbot does not independently verify incidents
+    or replace professional cybersecurity,
+    legal, or compliance advice.
+    """
 )
