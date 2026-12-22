@@ -2,18 +2,28 @@
 Dorothy AI
 The Belize Cyber First Aid Agent
 
-AI Chatbot Interface
+Authenticated AI Chatbot
 
 Author: Daphne Stewart
-Version: 1.0
-
-Powered by Grok through the xAI API.
+Version: 3.1
 """
 
-import streamlit as st
 from pathlib import Path
 
-from src.grok_engine import chat_with_dorothy
+import streamlit as st
+
+from src.metered_grok import chat_with_usage
+
+from src.usage_manager import (
+    get_user_id,
+    get_usage,
+    reserve_message,
+    record_cost,
+    get_all_usage,
+    ticks_to_usd,
+    is_admin,
+    get_config
+)
 
 
 # =====================================================
@@ -22,13 +32,101 @@ from src.grok_engine import chat_with_dorothy
 
 BASE_DIR = Path(__file__).resolve().parent
 
-LOGO_PATH = BASE_DIR / "assets" / "LogoOnly.png"
+LOGO = BASE_DIR / "assets" / "LogoOnly.png"
 
 st.set_page_config(
-    page_title="Dorothy AI | Cyber First Aid",
-    page_icon=str(LOGO_PATH) if LOGO_PATH.exists() else "🛡️",
-    layout="wide",
-    initial_sidebar_state="expanded"
+    page_title="Dorothy AI",
+    page_icon=str(LOGO) if LOGO.exists() else "🛡️",
+    layout="wide"
+)
+
+
+# =====================================================
+# LOGIN SCREEN
+# =====================================================
+
+if not st.user.is_logged_in:
+
+    if LOGO.exists():
+        st.image(
+            str(LOGO),
+            width=180
+        )
+
+    st.title("Dorothy AI")
+
+    st.subheader(
+        "The Belize Cyber First Aid Agent"
+    )
+
+    st.write(
+        """
+        Welcome to Dorothy.
+
+        Sign in to receive guided cybersecurity
+        incident response assistance.
+        """
+    )
+
+    st.info(
+        "Your account includes a monthly "
+        "allowance of AI messages."
+    )
+
+    if st.button(
+        "Sign in with Google",
+        type="primary"
+    ):
+
+        st.login()
+
+    st.stop()
+
+
+# =====================================================
+# USER INFORMATION
+# =====================================================
+
+try:
+
+    user_id = get_user_id()
+
+    usage = get_usage(user_id)
+
+except Exception:
+
+    st.error(
+        "Dorothy's account or usage service "
+        "is not configured correctly."
+    )
+
+    st.stop()
+
+
+USER_LIMIT = int(
+    get_config(
+        "DOROTHY_USER_MONTHLY_LIMIT",
+        20
+    )
+)
+
+messages_used = int(
+    usage.get(
+        "messages_used",
+        0
+    )
+)
+
+remaining = max(
+    0,
+    USER_LIMIT - messages_used
+)
+
+current_cost = ticks_to_usd(
+    usage.get(
+        "cost_ticks",
+        0
+    )
 )
 
 
@@ -37,67 +135,28 @@ st.set_page_config(
 # =====================================================
 
 WELCOME_MESSAGE = """
-Hello! 👋 I'm **Dorothy**, your Belize Cyber First Aid Assistant.
+Hello! 👋 I'm Dorothy.
 
-I'm here to help you understand and respond to cybersecurity
-problems affecting your business.
+I'm here to help you investigate cybersecurity
+incidents affecting your business.
 
-You don't need to know technical terms.
+Tell me what's happening in your own words.
 
-Just tell me what's happening in your own words.
-
-I'll ask questions, help you understand the situation,
-and guide you through possible next steps.
+I'll ask questions and help you understand
+what actions may be needed.
 
 **What seems to be the problem today?**
 """
 
 
-def initialize_session():
+if "dorothy_messages" not in st.session_state:
 
-    if "dorothy_ai_messages" not in st.session_state:
-
-        st.session_state.dorothy_ai_messages = [
-            {
-                "role": "assistant",
-                "content": WELCOME_MESSAGE
-            }
-        ]
-
-    if "dorothy_ai_incident_started" not in st.session_state:
-
-        st.session_state.dorothy_ai_incident_started = False
-
-    if "dorothy_ai_message_count" not in st.session_state:
-
-        st.session_state.dorothy_ai_message_count = 0
-
-    if "dorothy_ai_pending_prompt" not in st.session_state:
-
-        st.session_state.dorothy_ai_pending_prompt = None
-
-
-initialize_session()
-
-
-# =====================================================
-# RESET CONVERSATION
-# =====================================================
-
-def reset_conversation():
-
-    st.session_state.dorothy_ai_messages = [
+    st.session_state.dorothy_messages = [
         {
             "role": "assistant",
             "content": WELCOME_MESSAGE
         }
     ]
-
-    st.session_state.dorothy_ai_incident_started = False
-
-    st.session_state.dorothy_ai_message_count = 0
-
-    st.session_state.dorothy_ai_pending_prompt = None
 
 
 # =====================================================
@@ -111,16 +170,12 @@ header_logo, header_text = st.columns(
 
 with header_logo:
 
-    if LOGO_PATH.exists():
+    if LOGO.exists():
 
         st.image(
-            str(LOGO_PATH),
-            width=170
+            str(LOGO),
+            width=150
         )
-
-    else:
-
-        st.markdown("## 🛡️")
 
 
 with header_text:
@@ -132,10 +187,6 @@ with header_text:
     )
 
     st.caption(
-        "Cybersecurity guidance when Belizean businesses need it most."
-    )
-
-    st.write(
         "Inspired by Nurse Dorothy Mae Bradley."
     )
 
@@ -149,198 +200,133 @@ st.divider()
 
 with st.sidebar:
 
-    if LOGO_PATH.exists():
+    if LOGO.exists():
 
         st.image(
-            str(LOGO_PATH),
+            str(LOGO),
             use_container_width=True
         )
 
-    st.title("Dorothy AI")
+    st.subheader("My Account")
 
-    st.caption(
-        "Your AI-powered cybersecurity first aid assistant."
+    st.write(
+        st.user.get(
+            "name",
+            "Dorothy User"
+        )
+    )
+
+    st.write(
+        st.user.get(
+            "email",
+            ""
+        )
     )
 
     st.divider()
 
-    st.subheader("Investigation")
+    st.subheader("Monthly Usage")
 
-    if st.session_state.dorothy_ai_incident_started:
+    st.metric(
+        "AI Messages Used",
+        messages_used
+    )
 
-        st.success(
-            "Investigation in progress"
+    st.metric(
+        "Messages Remaining",
+        remaining
+    )
+
+    st.metric(
+        "API Usage Cost",
+        f"${current_cost:.4f}"
+    )
+
+    st.progress(
+        min(
+            messages_used / max(USER_LIMIT, 1),
+            1.0
         )
+    )
 
-    else:
-
-        st.info(
-            "Ready to begin an investigation"
-        )
-
-    st.write(
-        "Messages sent:",
-        st.session_state.dorothy_ai_message_count
+    st.caption(
+        f"{messages_used} of {USER_LIMIT} "
+        "monthly AI messages used."
     )
 
     st.divider()
 
     if st.button(
-        "🔄 Start New Investigation",
+        "Start New Investigation",
         use_container_width=True
     ):
 
-        reset_conversation()
+        st.session_state.dorothy_messages = [
+            {
+                "role": "assistant",
+                "content": WELCOME_MESSAGE
+            }
+        ]
 
         st.rerun()
 
-    st.divider()
+    if st.button(
+        "Sign Out",
+        use_container_width=True
+    ):
 
-    st.subheader("What Dorothy Can Help With")
+        st.session_state.dorothy_messages = []
 
-    st.markdown(
-        """
-- Suspicious emails
-- Compromised accounts
-- Ransomware
-- Data breaches
-- Lost or stolen devices
-- Malware
-- Website problems
-- Business email compromise
-- Cybersecurity incident response
-"""
-    )
-
-    st.divider()
-
-    st.subheader("Frameworks")
-
-    st.markdown(
-        """
-- NIST Cybersecurity Framework 2.0
-- Belize Data Protection Act awareness
-- Cybersecurity incident response practices
-"""
-    )
+        st.logout()
 
     st.divider()
 
     st.warning(
-        "Never share passwords, API keys, "
-        "banking credentials, or confidential "
-        "customer records in this chat."
+        "Do not share passwords, API keys, "
+        "or unredacted customer records."
+    )
+
+
+# =====================================================
+# USER USAGE DASHBOARD
+# =====================================================
+
+with st.expander(
+    "📊 My Usage Dashboard"
+):
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+
+        st.metric(
+            "Monthly Allowance",
+            USER_LIMIT
+        )
+
+    with col2:
+
+        st.metric(
+            "Messages Used",
+            messages_used
+        )
+
+    with col3:
+
+        st.metric(
+            "Messages Remaining",
+            remaining
+        )
+
+    st.write(
+        f"Recorded API usage this month: "
+        f"${current_cost:.6f}"
     )
 
     st.caption(
-        "Dorothy AI provides preliminary guidance. "
-        "Serious incidents should be reviewed by "
-        "qualified cybersecurity professionals."
+        "Usage allowances reset monthly "
+        "based on UTC calendar months."
     )
-
-
-# =====================================================
-# INFORMATION BANNER
-# =====================================================
-
-st.info(
-    """
-    **Welcome to Dorothy AI**
-
-    Describe your cybersecurity problem in everyday language.
-
-    Dorothy will ask follow-up questions and provide
-    practical guidance based on the information you share.
-    """
-)
-
-
-# =====================================================
-# EXAMPLE INCIDENT SCENARIOS
-# =====================================================
-
-if not st.session_state.dorothy_ai_incident_started:
-
-    st.subheader("Not sure where to start?")
-
-    st.write(
-        "Choose an example below or describe your own problem."
-    )
-
-    example_col1, example_col2 = st.columns(2)
-
-    with example_col1:
-
-        if st.button(
-            "🔒 Our computers are locked",
-            use_container_width=True
-        ):
-
-            st.session_state.dorothy_ai_pending_prompt = (
-                "Our computers are locked and "
-                "we cannot open our files. "
-                "There is a message asking us for money."
-            )
-
-        if st.button(
-            "✉️ Suspicious email",
-            use_container_width=True
-        ):
-
-            st.session_state.dorothy_ai_pending_prompt = (
-                "An employee received a suspicious email "
-                "and clicked a link. "
-                "We are worried something may have happened."
-            )
-
-        if st.button(
-            "💻 Missing business device",
-            use_container_width=True
-        ):
-
-            st.session_state.dorothy_ai_pending_prompt = (
-                "An employee has lost a company laptop. "
-                "We are not sure whether business "
-                "information is at risk."
-            )
-
-    with example_col2:
-
-        if st.button(
-            "🔐 Someone accessed our account",
-            use_container_width=True
-        ):
-
-            st.session_state.dorothy_ai_pending_prompt = (
-                "We think someone accessed one of "
-                "our business email accounts "
-                "without permission."
-            )
-
-        if st.button(
-            "📂 Customer information exposed",
-            use_container_width=True
-        ):
-
-            st.session_state.dorothy_ai_pending_prompt = (
-                "We discovered that customer "
-                "information may have been "
-                "seen by someone who should "
-                "not have access."
-            )
-
-        if st.button(
-            "🌐 Our website is not working",
-            use_container_width=True
-        ):
-
-            st.session_state.dorothy_ai_pending_prompt = (
-                "Our business website has stopped working "
-                "and customers cannot access it. "
-                "We do not know why."
-            )
-
-    st.divider()
 
 
 # =====================================================
@@ -349,26 +335,33 @@ if not st.session_state.dorothy_ai_incident_started:
 
 st.subheader("Chat with Dorothy")
 
-for message in st.session_state.dorothy_ai_messages:
+for message in st.session_state.dorothy_messages:
 
-    role = message["role"]
+    with st.chat_message(
+        message["role"]
+    ):
 
-    content = message["content"]
+        st.markdown(
+            message["content"]
+        )
 
-    if role == "assistant":
 
-        with st.chat_message(
-            "assistant",
-            avatar="🛡️"
-        ):
+# =====================================================
+# MESSAGE LIMIT
+# =====================================================
 
-            st.markdown(content)
+if remaining <= 0:
 
-    else:
+    st.warning(
+        "You have reached your monthly "
+        "AI message allowance."
+    )
 
-        with st.chat_message("user"):
-
-            st.write(content)
+    st.info(
+        "You can review your existing "
+        "conversation without using "
+        "additional API credits."
+    )
 
 
 # =====================================================
@@ -376,126 +369,231 @@ for message in st.session_state.dorothy_ai_messages:
 # =====================================================
 
 user_prompt = st.chat_input(
-    "Tell Dorothy what happened or answer her question...",
-    max_chars=3000
+    "Describe the incident or answer Dorothy...",
+    disabled=remaining <= 0,
+    max_chars=2000
 )
 
 
 # =====================================================
-# EXAMPLE PROMPT HANDLING
+# PROCESS MESSAGE
 # =====================================================
 
-if st.session_state.dorothy_ai_pending_prompt:
-
-    user_prompt = (
-        st.session_state.dorothy_ai_pending_prompt
-    )
-
-    st.session_state.dorothy_ai_pending_prompt = None
-
-
-# =====================================================
-# PROCESS USER MESSAGE
-# =====================================================
-
-if user_prompt:
+if user_prompt and remaining > 0:
 
     user_prompt = user_prompt.strip()
 
     if user_prompt:
 
-        # Mark investigation as started.
+        try:
 
-        st.session_state.dorothy_ai_incident_started = True
+            allowed = reserve_message(
+                user_id
+            )
 
-        # Save user message.
+        except Exception:
 
-        st.session_state.dorothy_ai_messages.append(
+            st.error(
+                "Dorothy couldn't verify the "
+                "remaining usage allowance."
+            )
+
+            st.stop()
+
+        if not allowed:
+
+            st.warning(
+                "Your account or Dorothy's "
+                "overall monthly usage limit "
+                "has been reached."
+            )
+
+            st.stop()
+
+        st.session_state.dorothy_messages.append(
             {
                 "role": "user",
                 "content": user_prompt
             }
         )
 
-        st.session_state.dorothy_ai_message_count += 1
-
-        # Show the message immediately.
-
         with st.chat_message("user"):
 
             st.write(user_prompt)
 
-        # Generate Dorothy's response.
-
-        with st.chat_message(
-            "assistant",
-            avatar="🛡️"
-        ):
-
-            with st.spinner(
-                "Dorothy is reviewing your response..."
-            ):
-
-                # Exclude the static welcome message
-                # from the API conversation history.
-
-                conversation_history = (
-                    st.session_state.dorothy_ai_messages[1:]
-                )
-
-                response = chat_with_dorothy(
-                    conversation_history
-                )
-
-            # Display response.
-
-            st.markdown(response)
-
-        # Save response.
-
-        st.session_state.dorothy_ai_messages.append(
-            {
-                "role": "assistant",
-                "content": response
-            }
+        conversation = (
+            st.session_state.dorothy_messages[1:]
         )
+
+        with st.chat_message("assistant"):
+
+            try:
+
+                with st.spinner(
+                    "Dorothy is reviewing your message..."
+                ):
+
+                    result = chat_with_usage(
+                        conversation
+                    )
+
+                reply = result["text"]
+
+                if not reply:
+
+                    reply = (
+                        "I couldn't generate a "
+                        "useful response. Please "
+                        "try describing the issue "
+                        "another way."
+                    )
+
+                st.markdown(reply)
+
+                st.session_state.dorothy_messages.append(
+                    {
+                        "role": "assistant",
+                        "content": reply
+                    }
+                )
+
+                try:
+
+                    record_cost(
+                        user_id,
+                        result["cost_ticks"]
+                    )
+
+                except Exception:
+
+                    st.warning(
+                        "The response was generated, "
+                        "but its cost could not be "
+                        "recorded in the dashboard."
+                    )
+
+            except Exception:
+
+                st.error(
+                    "Dorothy couldn't complete "
+                    "this AI request."
+                )
+
+                st.info(
+                    "The request was counted "
+                    "against the monthly allowance. "
+                    "Please avoid repeatedly "
+                    "submitting the same message."
+                )
 
         st.rerun()
 
 
 # =====================================================
-# ABOUT DOROTHY
+# ADMIN DASHBOARD
 # =====================================================
 
-with st.expander("💙 About Dorothy"):
+if is_admin():
 
-    st.markdown(
-        """
-### Dorothy: The Belize Cyber First Aid Agent
+    st.divider()
 
-Dorothy is a cybersecurity assistance project designed
-to help small and medium-sized businesses in Belize
-respond more confidently to cybersecurity incidents.
+    with st.expander(
+        "🔐 Dorothy Administrator Dashboard"
+    ):
 
-The project is named in honor of
-**Nurse Dorothy Mae Bradley**.
+        st.subheader(
+            "Monthly Platform Usage"
+        )
 
-Dorothy combines practical cybersecurity guidance
-with a friendly, accessible approach.
+        try:
 
-### Dorothy Community
+            records = get_all_usage()
 
-A free, questionnaire-based incident assessment tool.
+            global_record = next(
+                (
+                    record
+                    for record in records
+                    if record["user_id"]
+                    == "__global__"
+                ),
+                None
+            )
 
-### Dorothy AI
+            user_records = [
+                record
+                for record in records
+                if record["user_id"]
+                != "__global__"
+            ]
 
-A conversational cybersecurity assistant powered
-by Grok.
+            global_messages = (
+                global_record["messages_used"]
+                if global_record
+                else 0
+            )
 
-Both versions aim to make cybersecurity support
-more accessible to Belizean businesses.
-"""
-    )
+            global_cost = (
+                ticks_to_usd(
+                    global_record["cost_ticks"]
+                )
+                if global_record
+                else 0
+            )
+
+            admin1, admin2, admin3 = (
+                st.columns(3)
+            )
+
+            with admin1:
+
+                st.metric(
+                    "Active Users",
+                    len(user_records)
+                )
+
+            with admin2:
+
+                st.metric(
+                    "AI Requests",
+                    global_messages
+                )
+
+            with admin3:
+
+                st.metric(
+                    "Recorded API Cost",
+                    f"${global_cost:.4f}"
+                )
+
+            st.subheader(
+                "User Usage"
+            )
+
+            for record in user_records:
+
+                st.write(
+                    f"User: "
+                    f"{record['user_id'][:12]}..."
+                )
+
+                st.write(
+                    f"Messages: "
+                    f"{record['messages_used']}"
+                )
+
+                st.write(
+                    f"API Cost: "
+                    f"${ticks_to_usd(record['cost_ticks']):.6f}"
+                )
+
+                st.divider()
+
+        except Exception:
+
+            st.error(
+                "The admin dashboard could "
+                "not retrieve usage records."
+            )
 
 
 # =====================================================
@@ -506,19 +604,11 @@ st.divider()
 
 st.caption(
     """
-    Dorothy AI v1.0
-    | The Belize Cyber First Aid Agent
-    | Developed by Daphne Stewart 
-    """
-)
+    Dorothy AI v3.1
 
-st.caption(
-    """
-    Dorothy provides educational incident response
-    guidance and preliminary assessments.
+    The Belize Cyber First Aid Agent
 
-    The chatbot does not independently verify incidents
-    or replace professional cybersecurity,
-    legal, or compliance advice.
+    AI-assisted incident response guidance
+    with authenticated access and usage tracking.
     """
 )
