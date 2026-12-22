@@ -10,10 +10,12 @@ Features:
 - Conversation history
 - API token tracking
 - Actual API cost tracking
+- Detailed API error diagnostics
 """
 
 import streamlit as st
-from openai import OpenAI
+
+from openai import OpenAI, BadRequestError
 
 
 # =====================================================
@@ -179,17 +181,79 @@ def chat_with_usage(messages):
     # GROK API REQUEST
     # =================================================
 
-    response = client.responses.create(
-        model=GROK_MODEL,
-        input=[
-            {
-                "role": "system",
-                "content": DOROTHY_SYSTEM_PROMPT
-            },
-            *prepared_messages
-        ],
-        store=False
-    )
+    try:
+
+        response = client.responses.create(
+            model=GROK_MODEL,
+            input=[
+                {
+                    "role": "system",
+                    "content": DOROTHY_SYSTEM_PROMPT
+                },
+                *prepared_messages
+            ],
+            store=False
+        )
+
+    # =================================================
+    # CAPTURE HTTP 400 ERROR DETAILS
+    # =================================================
+
+    except BadRequestError as error:
+
+        details = error.body
+
+        if isinstance(details, dict):
+
+            api_error = details.get(
+                "error",
+                details
+            )
+
+            if isinstance(api_error, dict):
+
+                message = api_error.get(
+                    "message",
+                    "No detailed message provided."
+                )
+
+                error_type = api_error.get(
+                    "type",
+                    "unknown"
+                )
+
+                error_code = api_error.get(
+                    "code",
+                    "unknown"
+                )
+
+            else:
+
+                message = (
+                    "No detailed message provided."
+                )
+
+                error_type = "unknown"
+
+                error_code = "unknown"
+
+        else:
+
+            message = (
+                "No detailed message provided."
+            )
+
+            error_type = "unknown"
+
+            error_code = "unknown"
+
+        raise RuntimeError(
+            "Grok API Request Failed\n"
+            f"HTTP Status: 400\n"
+            f"Error Type: {error_type}\n"
+            f"Error Code: {error_code}\n"
+            f"API Message: {message}"
+        ) from None
 
     # =================================================
     # EXTRACT RESPONSE TEXT
