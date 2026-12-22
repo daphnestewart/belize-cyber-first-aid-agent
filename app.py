@@ -472,12 +472,16 @@ if user_prompt and remaining > 0:
                         "recorded in the dashboard."
                     )
 
-            except Exception:
+            except Exception as e:
 
-                st.error(
-                    "Dorothy couldn't complete "
-                    "this AI request."
-                )
+    st.error(
+        "Dorothy encountered an error while "
+        "processing your message."
+    )
+
+    st.exception(e)
+
+    st.stop()
 
                 st.info(
                     "The request was counted "
